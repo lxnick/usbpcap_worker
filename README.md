@@ -26,8 +26,12 @@ automatically.
   without UAC prompts, all pcaps intact, pre-roll present, one re-plug followed
   (address 11 -> 12, HID report descriptors captured), only the target address
   recorded. Worker-side `start` 0.016-0.126 ms; raw pipe round trip p95
-  0.288 ms. High load, 10x relay re-plug, hidapi time alignment, multi-user
-  isolation are still pending. The Wireshark/USBPcapCMD conflict is handled both ways (clear `arm` error; worker keeps capturing when another program tries to open the hub).
+  0.288 ms. hidapi host time vs pcap timestamps agree within 0.07 ms (50/50).
+  The pipe rejects low-integrity and remote-path clients; QPC values line up
+  with relay-worker (dry-run). The Wireshark/USBPcapCMD conflict is handled
+  both ways (clear `arm` error; worker keeps capturing when another program
+  tries to open the hub). Still pending: high load, 10x relay re-plug, a real
+  second-account test, relay-driven VBUS cut correlated with the pcap.
 
 ## Why a worker
 

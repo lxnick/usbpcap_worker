@@ -69,12 +69,12 @@ HTTP（再下一步）：由 worker 用 Winsock 只綁 `127.0.0.1`，每次請�
 | 1 | 啟動時只確認一次權限，之後的擷取都不跳視窗 | `hardware-check.ps1 -Runs 50` | ✅ 53 個 session |
 | 2 | worker 端 `start` 處理時間 < 1 ms；client 往返 < 5 ms（p95，不含啟動 client 程式） | 回應裡的 `timing` 欄位；client 用 QPC 量 | ✅ worker 端 0.016–0.126 ms；IPC p95 0.288 ms |
 | 3 | 能往前回溯：`start` 之前 2 秒的封包有在 pcap 裡 | 先插拔再 start，確認枚舉有被錄到 | ✅ start 之前有 122–464 筆 |
-| 4 | 時間對齊：hidapi 送 SET_REPORT 的主機時間和 pcap 時間戳差距 < 2 ms | 搭配 CRA-Testing 的 HID 腳本 | pending |
+| 4 | 時間對齊：hidapi 送 SET_REPORT 的主機時間和 pcap 時間戳差距 < 2 ms | 搭配 CRA-Testing 的 HID 腳本 | ✅ 誤差上限 0.07 ms（50/50） |
 | 5 | 插拔追蹤：位址改變後仍持續擷取，`address_history` 正確 | `-Replug`，relay 切 VBUS 10 次 | ✅ 有限（1 次插拔）；10 次 pending |
 | 6 | 高負載下 `window.complete = true`，而且沒有 `alloc_failures` | fuzz 速率，調整 buffer | 部分（只測過低負載） |
 | 7 | pcap 一定完整 | capinfos | ✅ 53/53 |
-| 8 | 權限隔離：其他使用者連不上 pipe | 換一個帳號測試 | pending |
-| 9 | 和 relay-worker 一起使用：兩邊的 QPC 時間能互相比對 | | pending |
+| 8 | 權限隔離：其他使用者連不上 pipe | 換一個帳號測試 | ✅ 部分（DACL、Low IL、遠端路徑都拒絕；第二帳號 pending） |
+| 9 | 和 relay-worker 一起使用：兩邊的 QPC 時間能互相比對 | | ✅ 部分（dry-run QPC 一致；實際切電 pending） |
 | 10 | 和 Wireshark 衝突時清楚回報 | Wireshark 擷取同一個 hub 時執行 `arm` | ✅ 雙向（外部先佔用時回報清楚、可恢復；worker 先佔用時外部程式被拒、worker 不受影響） |
 
 dry-run 結果只證明 IPC 和 session 流程正確，**不算硬體證據**。硬體驗收紀錄見 [validation-20261217.md](validation-20261217.md)。
