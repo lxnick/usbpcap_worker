@@ -1,0 +1,7 @@
+bin/
+*.exe
+*.o
+*.pcap
+*.pcapng
+captures/
+artifacts/

@@ -27,7 +27,7 @@ automatically.
   (address 11 -> 12, HID report descriptors captured), only the target address
   recorded. Worker-side `start` 0.016-0.126 ms; raw pipe round trip p95
   0.288 ms. High load, 10x relay re-plug, hidapi time alignment, multi-user
-  isolation and the Wireshark conflict path are still pending.
+  isolation are still pending. The Wireshark/USBPcapCMD conflict is handled both ways (clear `arm` error; worker keeps capturing when another program tries to open the hub).
 
 ## Why a worker
 
