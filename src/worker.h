@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #define TOOL_NAME        "usbpcap_worker"
-#define TOOL_VERSION     "0.1.0"
+#define TOOL_VERSION     "0.2.0"
 #define DEFAULT_PIPE     "\\\\.\\pipe\\usbpcap_worker-v1"
 
 /* exit codes (shared by client and server) */

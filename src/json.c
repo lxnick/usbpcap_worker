@@ -486,6 +486,31 @@ void jw_raw(jw *w, const char *key, const char *raw_json)
     jw_puts(w, raw_json ? raw_json : "null");
 }
 
+void jw_value(jw *w, const char *key, const json_value *v)
+{
+    const json_value *c;
+    if (!v) { jw_null(w, key); return; }
+    switch (v->type) {
+    case JSON_NULL: jw_null(w, key); break;
+    case JSON_BOOL: jw_bool(w, key, v->boolean); break;
+    case JSON_NUMBER:
+        if (v->num == floor(v->num) && fabs(v->num) < 9007199254740992.0) jw_int(w, key, (long long)v->num);
+        else jw_num(w, key, v->num);
+        break;
+    case JSON_STRING: jw_str(w, key, v->str); break;
+    case JSON_ARRAY:
+        jw_arr_begin(w, key);
+        for (c = v->child; c; c = c->next) jw_value(w, NULL, c);
+        jw_arr_end(w);
+        break;
+    case JSON_OBJECT:
+        jw_obj_begin(w, key);
+        for (c = v->child; c; c = c->next) jw_value(w, c->key, c);
+        jw_obj_end(w);
+        break;
+    }
+}
+
 const char *jw_result(jw *w)
 {
     if (w->oom) return NULL;

@@ -19,7 +19,7 @@ $outRoot = Join-Path $temp "captures"
 $pipe = "\\.\pipe\usbpcap_worker-test-" + [guid]::NewGuid().ToString("N")
 $cflags = @("-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-D_WIN32_WINNT=0x0A00", "-DWINVER=0x0A00",
             "-D__USE_MINGW_ANSI_STDIO=1", "-I$src", "-I$(Join-Path $root 'third_party\usbpcap')")
-$libsrc = @("worker.c", "client.c", "capture.c", "devices.c", "pcapio.c", "ring.c", "json.c", "util.c") | ForEach-Object { Join-Path $src $_ }
+$libsrc = @("worker.c", "client.c", "capture.c", "devices.c", "pcapio.c", "pcapsum.c", "ring.c", "json.c", "util.c") | ForEach-Object { Join-Path $src $_ }
 $worker = $null
 $failures = 0
 
@@ -72,7 +72,7 @@ try {
     & $compiler @cflags -municode (Join-Path $src "main.c") @libsrc -o $exe -lsetupapi -ladvapi32 -lshell32
     if ($LASTEXITCODE -ne 0) { throw "native build failed with exit $LASTEXITCODE" }
     & $compiler @cflags (Join-Path $root "tests\unit_tests.c") (Join-Path $src "json.c") (Join-Path $src "ring.c") `
-        (Join-Path $src "pcapio.c") (Join-Path $src "util.c") -o $unit -lshell32 -ladvapi32
+        (Join-Path $src "pcapio.c") (Join-Path $src "pcapsum.c") (Join-Path $src "util.c") -o $unit -lshell32 -ladvapi32
     if ($LASTEXITCODE -ne 0) { throw "unit test build failed with exit $LASTEXITCODE" }
 
     # ---- unit tests ----

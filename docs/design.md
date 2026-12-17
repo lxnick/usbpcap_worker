@@ -26,7 +26,9 @@
 | `src/ring.c` | 每個 hub 一個 ring buffer，同時有大小上限和時間上限，切片時依位址過濾 | 新寫 |
 | `src/worker.c` | pipe server（每個連線一個執行緒）、目標、session、各指令 | 新寫 |
 | `src/client.c` / `src/main.c` | CLI 轉 JSON 請求、輸出、exit code | 新寫 |
-| `src/json.c` | 小型 JSON 讀寫，之後 MCP 也會用到 | 新寫（不引入第三方程式碼） |
+| `src/json.c` | 小型 JSON 讀寫，worker 和 MCP 共用（含把解析結果原樣寫回的 `jw_value`） | 新寫（不引入第三方程式碼） |
+| `src/pcapsum.c` | 原生 pcap 摘要：endpoint 統計、控制請求解碼、pipe 事件、session mark；不輸出 interrupt/bulk payload | 新寫 |
+| `src/mcp.c` | `usbpcap_mcp.exe`：stdio JSON-RPC 2.0 MCP server，轉送到 pipe | 新寫 |
 
 ## 3. 執行緒與鎖
 
@@ -44,21 +46,34 @@
 - 輸出是 `capture.pcap` 加上 `session.json`（`schema_version: 1`）；
 - PASS/FAIL 由使用端判斷，worker 只負責觀測。
 
-## 5. MCP 前端規劃（下一步）
+## 5. MCP 前端（0.2.0 已實作）
 
-`usbpcap_mcp.exe`：stdio JSON-RPC 2.0 MCP server，**以一般權限執行**，把每個 tool 呼叫轉成一個 pipe 請求，本身不持有任何擷取狀態。
+`usbpcap_mcp.exe`：stdio 上的 JSON-RPC 2.0 MCP server，一行一則訊息。**以一般權限執行**，每個 tool 呼叫轉成一次 pipe 請求，本身不持有任何擷取狀態。程式碼在 `src/mcp.c`，和 worker 共用 `json.c`、`client.c`、`util.c`、`pcapio.c`。
 
 | MCP tool | 對應指令 | 說明 |
 |---|---|---|
-| `usb_list_devices` | `devices` | 讓 AI 用名稱或 VID/PID 找到目標 |
-| `usb_arm` | `arm` | 必須明確指定目標 |
-| `usb_start` / `usb_mark` / `usb_stop` | 同名指令 | 回傳 pcap 路徑和 `session.json` 內容 |
+| `usb_status` | `status` | 唯讀；建議第一個呼叫 |
+| `usb_list_devices` | `devices` | 唯讀；讓 AI 用名稱或 VID/PID 找到目標 |
+| `usb_arm` | `arm` | 必須明確指定目標；說明文字警告會錄到按鍵內容 |
+| `usb_disarm` | `disarm` | |
+| `usb_start` / `usb_mark` / `usb_stop` | 同名指令 | 回傳 session_id、pcap 路徑和 `session.json` 內容 |
 | `usb_snapshot` | `snapshot` | |
-| `usb_status` / `usb_disarm` | 同名指令 | |
-| `usb_summarize`（選用） | 不經過 worker | 用 tshark 讀 pcap，回傳摘要（descriptor、SET_REPORT、interrupt 數量），**不回傳原始資料** |
+| `usb_summarize` | 不經過 worker | 原生解析 pcap，回傳摘要 |
 
-- AI 只會拿到檔案路徑和摘要，不會拿到原始封包內容，以降低錄到按鍵內容的風險。
-- 和 worker 共用 `src/json.c`、`src/client.c`；在 `tools/list` 的 schema 裡明確標示 `arm` 會錄下 USB 流量。
+| 決策 | 內容 | 理由 |
+|---|---|---|
+| M1 | 不提供 shutdown tool | AI 不應該停掉使用者以系統管理員權限啟動的 worker |
+| M2 | 從不嘗試啟動或提升 worker；worker 不在時回傳 `isError`，並請使用者自己啟動 | 提升權限必須由人確認 |
+| M3 | 參數依公開的 schema 驗證（多出來的名稱、型別錯誤、缺少必要參數），錯誤以 `isError` 回傳 | 讓模型可以自己修正；同時擋掉打錯字的參數 |
+| M4 | 結果同時放在 text（JSON 字串）和 `structuredContent`（協定 ≥ 2025-06-18 時） | 相容新舊 client |
+| M5 | **摘要改用原生 C 解析，不用 tshark**（和原規劃不同） | 不依賴 Wireshark 安裝；避免對解析器的攻擊面；速度快（1458 筆約 13 ms）；而且 tshark 4.6.7 標不出 hidapi 送出的 SET_REPORT，原生解析器可以 |
+| M6 | interrupt、bulk、isochronous 的 payload **一律不回傳**；控制傳輸的資料只有在 `include_control_data` 時才回傳（hex，每個階段最多 64 bytes） | 原規劃是完全不回傳原始資料；控制傳輸（descriptor、SET_REPORT）是韌體測試的重點，而且不含按鍵內容，所以改成需要明確開啟才回傳 |
+| M7 | `usb_summarize` 只讀 worker output root 以內的檔案（用 `session_id`，或 `.pcap` 路徑經正規化後檢查） | 避免 AI 讀取任意檔案 |
+| M8 | 容忍串流開頭的 UTF-8 BOM | .NET Framework 的 stdin writer 在 console 為 UTF-8 時會先送 BOM（測試時實際遇到） |
+
+摘要內容：每個位址和 endpoint 的筆數（含資料傳輸之間的最大間隔）、解碼後的控制請求（名稱、wValue 說明、USBD status、latency）、pipe 事件（拔除時的 ABORT_PIPE）、session 的 mark。有 `session.json` 時，時間以 session 開始為 0（pre-roll 為負值）。class request 的名稱假設是 HID 或 CDC，不解碼介面類別。同一個摘要器也提供給 CLI：`usbpcap_worker summarize --pcap FILE`。
+
+支援的協定版本：`2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`；不認得的版本回應 `2025-06-18`。
 
 HTTP（再下一步）：由 worker 用 Winsock 只綁 `127.0.0.1`，每次請求都要帶啟動時產生的 token，URL 是 `/v1/<cmd>`，body 用同一套 JSON。
 

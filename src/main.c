@@ -14,6 +14,7 @@
 #include "client.h"
 #include "devices.h"
 #include "json.h"
+#include "pcapsum.h"
 #include "util.h"
 #include "worker.h"
 
@@ -36,6 +37,10 @@ static void usage(FILE *f)
           "  usbpcap_worker stop --session ID [--post-roll-ms N] [--out DIR]\n"
           "  usbpcap_worker snapshot [--last-s N] [--target ID] [--out DIR]\n"
           "  usbpcap_worker shutdown\n"
+          "\n"
+          "Offline (no worker needed):\n"
+          "  usbpcap_worker summarize --pcap FILE [--address N] [--max-events N]\n"
+          "                           [--include-control-data]   (JSON summary)\n"
           "  usbpcap_worker version\n"
           "\n"
           "Client options: --json (print the raw JSON response), --pipe NAME, --timeout-ms N\n"
@@ -172,6 +177,42 @@ static int local_devices(int json, const char *vid_s, const char *pid_s)
     }
 }
 
+static int run_summarize(int argc, wchar_t **wargv)
+{
+    pcapsum_opts o;
+    wchar_t path[MAX_PATH] = L"";
+    char a[64], v[64], err[200];
+    int i;
+    jw w;
+
+    pcapsum_opts_default(&o);
+    for (i = 2; i < argc; ++i) {
+        util_wide_to_utf8(wargv[i], a, sizeof(a));
+        if (strcmp(a, "--include-control-data") == 0) { o.include_control_data = 1; continue; }
+        if (strcmp(a, "--json") == 0) continue; /* output is always JSON */
+        if (i + 1 >= argc) { fprintf(stderr, "usbpcap_worker: missing value for %s\n", a); return EXIT_FAILED; }
+        if (strcmp(a, "--pcap") == 0) {
+            if (!GetFullPathNameW(wargv[++i], MAX_PATH, path, NULL)) { fprintf(stderr, "usbpcap_worker: bad --pcap\n"); return EXIT_FAILED; }
+            continue;
+        }
+        util_wide_to_utf8(wargv[++i], v, sizeof(v));
+        if (!is_integer(v) || strlen(v) > 6) { fprintf(stderr, "usbpcap_worker: %s expects an integer\n", a); return EXIT_FAILED; }
+        if (strcmp(a, "--address") == 0 && atoi(v) >= 0 && atoi(v) <= 127) o.address = atoi(v);
+        else if (strcmp(a, "--max-events") == 0 && atoi(v) >= 1 && atoi(v) <= PCAPSUM_MAX_EVENTS) o.max_events = (unsigned)atoi(v);
+        else { fprintf(stderr, "usbpcap_worker: bad option or value: %s %s\n", a, v); return EXIT_FAILED; }
+    }
+    if (!path[0]) { fprintf(stderr, "usbpcap_worker: summarize needs --pcap FILE\n"); return EXIT_FAILED; }
+    jw_init(&w);
+    if (!pcapsum_write(&w, NULL, path, &o, err, sizeof(err))) {
+        jw_free(&w);
+        fprintf(stderr, "usbpcap_worker: %s\n", err);
+        return EXIT_FAILED;
+    }
+    printf("%s\n", jw_result(&w) ? jw_result(&w) : "{}");
+    jw_free(&w);
+    return EXIT_OK;
+}
+
 static int run_serve(int argc, wchar_t **wargv)
 {
     worker_config cfg;
@@ -234,6 +275,7 @@ int wmain(int argc, wchar_t **wargv)
     if (strcmp(cmd, "help") == 0 || strcmp(cmd, "--help") == 0 || strcmp(cmd, "-h") == 0) { usage(stdout); return EXIT_OK; }
     if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) { puts(TOOL_VERSION); return EXIT_OK; }
     if (strcmp(cmd, "serve") == 0) return run_serve(argc, wargv);
+    if (strcmp(cmd, "summarize") == 0) return run_summarize(argc, wargv);
 
     snprintf(pipe, sizeof(pipe), "%s", DEFAULT_PIPE);
     jw_init(&req);

@@ -12,15 +12,19 @@ automatically.
 
 ## Status
 
-- Tool version: `0.1.0`
-- Implementation: native C11 + Win32 API, MinGW gcc, single executable
-  (worker and client)
+- Tool version: `0.2.0` (0.2.0 adds `usbpcap_mcp.exe` and the offline
+  `summarize` command; the worker protocol is unchanged from 0.1.0)
+- Implementation: native C11 + Win32 API, MinGW gcc, two executables:
+  `usbpcap_worker.exe` (worker and CLI client) and `usbpcap_mcp.exe` (stdio MCP
+  server for AI agents)
 - Driver: USBPcap 1.5.4.0 (official release), IOCTL interface from
   [`third_party/usbpcap/USBPcap.h`](third_party/usbpcap/README.md)
 - Automated contract coverage: build with `-Werror`, offline unit tests (JSON,
-  ring buffer, pcap stream parser incl. split/corrupt input, path checks) and a
-  dry-run worker exercising the full IPC/session flow, negative paths and
-  shutdown
+  ring buffer, pcap stream parser incl. split/corrupt input, pcap summary,
+  path checks), a dry-run worker exercising the full IPC/session flow,
+  negative paths and shutdown, and an MCP stdio test (lifecycle, every tool,
+  argument validation, JSON-RPC errors, summary privacy, worker-unavailable
+  path)
 - Hardware evidence (limited, 2026-12-17, Logitech receiver 046D:C534, see
   [`docs/validation-20261217.md`](docs/validation-20261217.md)): 53 sessions
   without UAC prompts, all pcaps intact, pre-roll present, one re-plug followed
@@ -32,6 +36,8 @@ automatically.
   both ways (clear `arm` error; worker keeps capturing when another program
   tries to open the hub). Still pending: high load, 10x relay re-plug, a real
   second-account test, relay-driven VBUS cut correlated with the pcap.
+  Hardware evidence was collected with 0.1.0; `usbpcap_mcp` 0.2.0 was checked
+  read-only (status, devices, summarize) against the same live worker.
 
 ## Why a worker
 
@@ -44,7 +50,7 @@ open and resolves addresses from the hub driver's cached data.
 ```
  normal user                                elevated, foreground
  console / scripts ── usbpcap_worker <cmd> ─┐   ┌──────────────────────────────┐
- AI (MCP, planned) ─────────────────────────┼──▶│ usbpcap_worker serve          │
+ AI ── usbpcap_mcp.exe (stdio MCP) ─────────┼──▶│ usbpcap_worker serve          │
                        named pipe, JSON     │   │  device table (hub IOCTLs)    │
                                             │   │  one capture per root hub ────┼──▶ \\.\USBPcapN
                                             │   │  ring buffer per hub          │
@@ -55,11 +61,13 @@ open and resolves addresses from the hub driver's cached data.
 ## Build
 
 ```powershell
-.\build.cmd          # -> bin\usbpcap_worker.exe
+.\build.cmd          # -> bin\usbpcap_worker.exe, bin\usbpcap_mcp.exe
 ```
 
 MinGW-w64 `gcc` (x86_64) is required; there is no runtime dependency. The
 supported entry point is `run.cmd`, which builds when the executable is absent.
+While a worker is running from `bin\`, Windows locks its executable; build
+elsewhere with `set UW_BIN=<folder>` and restart the worker to switch.
 
 ## Start the worker (elevated, once)
 
@@ -139,8 +147,61 @@ when no worker answers), `message`, optional `error {code, win32_error}` and
 `timing {qpc_frequency_hz, received_qpc, completed_qpc, completed_system_time}`.
 
 Wire protocol: one JSON object per named-pipe message (`PIPE_TYPE_MESSAGE`),
-`{"cmd":"start","label":"r01"}`; the response is one JSON object. MCP and HTTP
-front ends will map 1:1 onto the same commands.
+`{"cmd":"start","label":"r01"}`; the response is one JSON object. The MCP
+front end maps 1:1 onto the same commands (a future HTTP front end will too).
+
+## AI agents (MCP)
+
+`usbpcap_mcp.exe` is a stdio MCP server (JSON-RPC 2.0, one message per line).
+It runs with normal user rights, holds no capture state and forwards each tool
+call to the worker's pipe. It never starts, elevates or stops the worker: when
+the worker is not running every tool returns `isError` with a message asking
+the user to start it.
+
+Register it with Claude Code (the worker must be started separately, elevated):
+
+```powershell
+claude mcp add usbpcap -- C:\path\to\usbpcap_worker\bin\usbpcap_mcp.exe
+```
+
+Other MCP clients: command `usbpcap_mcp.exe`, no arguments (`--pipe NAME`,
+`--timeout-ms N` optional), transport stdio.
+
+| Tool | Worker command | Notes |
+|---|---|---|
+| `usb_status` | `status` | read-only; call first |
+| `usb_list_devices` | `devices` | read-only; optional `vid`+`pid` |
+| `usb_arm` | `arm` | explicit target only; description warns about keystrokes |
+| `usb_disarm` | `disarm` | `target_id` or `all` |
+| `usb_start` / `usb_mark` / `usb_stop` | same | `session_id`, `text`, `pre_roll_ms`, `post_roll_ms` |
+| `usb_snapshot` | `snapshot` | `last_s` |
+| `usb_summarize` | — (local) | read-only; see below |
+
+- Arguments are validated against the published schema (unknown names, wrong
+  types and missing required arguments are tool errors the model can correct).
+- Results carry the worker's JSON response both as text and, for protocol
+  `2025-06-18` and later, as `structuredContent`. `isError` is true unless the
+  worker reports `COMPLETED`.
+- There is deliberately no shutdown tool.
+- Supported protocol versions: `2025-11-25`, `2025-06-18`, `2025-03-26`,
+  `2024-11-05` (unknown requests fall back to `2025-06-18`).
+
+### Capture summary
+
+`usb_summarize` (and the offline CLI `usbpcap_worker summarize --pcap FILE`)
+reads a DLT_USBPCAP pcap natively (no tshark) and returns: record counts per
+address and endpoint (with the largest gap between data transfers), decoded
+control requests (`GET_DESCRIPTOR DEVICE`, `SET_REPORT output report id 0x10`,
+`SET_IDLE`, ...) with USBD status and latency, pipe events (`ABORT_PIPE` on
+unplug) and the session marks. Times are milliseconds relative to the session
+start when `session.json` is next to the pcap (negative = pre-roll).
+
+- Interrupt, bulk and isochronous payloads are **never** returned (they can
+  contain keystrokes). Control-transfer data is returned only with
+  `include_control_data` (hex, at most 64 bytes per stage).
+- The MCP tool only reads captures inside the worker output root, by
+  `session_id` or by a `.pcap` path.
+- Class request names assume HID/CDC; the interface class is not decoded.
 
 ## Exit codes
 
@@ -159,7 +220,10 @@ front ends will map 1:1 onto the same commands.
   Remote clients are rejected (`PIPE_REJECT_REMOTE_CLIENTS`), and a second
   worker cannot take over the pipe (`FILE_FLAG_FIRST_PIPE_INSTANCE`).
 - Capture requires an explicit target; USB captures can contain keystrokes.
-- Output paths are confined to the output root.
+- Output paths are confined to the output root; `usb_summarize` only reads
+  inside it.
+- MCP results contain paths, counters and decoded control requests, not
+  interrupt/bulk payloads.
 
 ## Driver constraints
 
@@ -180,8 +244,10 @@ front ends will map 1:1 onto the same commands.
 .\test.cmd
 ```
 
-Builds with `-Werror`, runs the unit tests and a dry-run worker on a private
-pipe. Dry-run never opens the driver: it is not hardware evidence.
+Builds both executables with `-Werror`, runs the unit tests, a dry-run worker
+on a private pipe (`tests/smoke.ps1`) and the MCP stdio contract test against
+another dry-run worker (`tests/mcp_smoke.ps1`). Dry-run never opens the driver:
+it is not hardware evidence.
 
 ## Hardware acceptance
 
@@ -198,7 +264,8 @@ Record tool version, date, device identity, observed values and exit codes.
 
 ## Roadmap
 
-1. Hardware acceptance of 0.1.0 (capture, replug, 50× start/stop, drop check)
-2. `usbpcap_mcp.exe` — stdio MCP server (non-elevated) that forwards to the pipe
+1. ~~Hardware acceptance of 0.1.0~~ — limited acceptance done; high load,
+   relay re-plug ×10, second account pending
+2. ~~`usbpcap_mcp.exe`~~ — done in 0.2.0
 3. Optional HTTP on `127.0.0.1` with a token
 4. `install-task.cmd` example (logon scheduled task, highest privileges)

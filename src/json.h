@@ -62,6 +62,9 @@ void jw_num(jw *w, const char *key, double value);
 void jw_bool(jw *w, const char *key, int value);
 void jw_null(jw *w, const char *key);
 void jw_raw(jw *w, const char *key, const char *raw_json);
+/* Re-emits a parsed value (integral numbers below 2^53 are written without
+ * an exponent). Used to forward ids and worker responses unchanged. */
+void jw_value(jw *w, const char *key, const json_value *v);
 /* Returns the NUL-terminated buffer (owned by w) or NULL on OOM. */
 const char *jw_result(jw *w);
 
