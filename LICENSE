@@ -1,6 +1,6 @@
 BSD 2-Clause License
 
-Copyright (c) 2026, usbpcap_worker authors
+Copyright (c) 2026, lxnick@gmail.com
 All rights reserved.
 
 Portions (src/devices.c hub enumeration, third_party/usbpcap/USBPcap.h) are
